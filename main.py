@@ -78,7 +78,18 @@ def crypto_closes(symbol):
     coin = symbol.split("-")[0]
     url = (f"https://data-api.binance.vision/api/v3/klines"
            f"?symbol={coin}USDT&interval=1h&limit=60")
-    return [float(k[4]) for k in http("GET", url)]
+    # Binance intermittently returns an error object instead of a kline
+    # list (seen 2026-12-27 15:10/17:15 CST, "string index out of
+    # range"), which silently skipped that symbol's stop-loss/exit
+    # check for the hour. Validate the payload and retry.
+    last = None
+    for attempt in range(3):
+        data = http("GET", url)
+        if isinstance(data, list) and data:
+            return [float(k[4]) for k in data]
+        last = data
+        time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"bad klines response for {coin}: {str(last)[:120]}")
 
 
 def stock_closes(symbol):
