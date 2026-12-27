@@ -4,7 +4,10 @@
 Strategy (unchanged): SMA10/30 trend following; max 5% equity per
 position, max 3 positions, -3% stop-loss, -8% daily halt on new entries.
 Prediction markets: only 0.35-0.65 price with positive 24h momentum,
-2% size.
+2% size, limit orders capped at signal+0.02 (<=0.65) after a +16%
+market-order slippage fill on 2026-12-27. Stocks: no orders while
+the session is closed (avoids refused orders). Dry-run consumes no
+order tag numbers.
 
 Market data (verified reachable 2026-12-27; Hyperliquid/Stooq timed out,
 api.binance.com returns 451 from this location):
@@ -91,6 +94,12 @@ class Bot:
         d = http("GET", f"{BASE}/v1/positions", self.key)
         return d.get("items") or d.get("positions") or []
 
+    def open_order_symbols(self):
+        d = http("GET", f"{BASE}/v1/orders?limit=50", self.key)
+        return {o["symbol"] for o in d.get("items", [])
+                if o.get("status") in ("accepted", "open", "pending",
+                                       "partially_filled")}
+
     def next_tag(self):
         # mf1.<commit8>.<n> tagging (make.fun rule, >=80% tagged)
         tags_file = ROOT / "hidden_files" / "commit-tags.json"
@@ -103,13 +112,19 @@ class Bot:
         STATE.write_text(json.dumps(state))
         return f"mf1.{commit8}.{rec['order_n']}"
 
-    def order(self, symbol, side, qty):
+    def order(self, symbol, side, qty, limit_price=None):
+        if not self.live:
+            # dry-run must not consume an order tag number
+            print(f"[dry-run] {self.kind} {side} {qty} {symbol}"
+                  + (f" limit={limit_price}" if limit_price else ""))
+            return {}
         body = {"client_order_id": self.next_tag(),
                 "symbol": symbol, "asset_class": ASSET_CLASS[self.kind],
-                "side": side, "qty": str(qty), "type": "market",
+                "side": side, "qty": str(qty),
+                "type": "limit" if limit_price else "market",
                 "time_in_force": "gtc"}
-        if not self.live:
-            print(f"[dry-run] {self.kind} {side} {qty} {symbol}"); return body
+        if limit_price:
+            body["limit_price"] = str(limit_price)
         resp = http("POST", f"{BASE}/v1/orders", self.key, body)
         print(f"[live] {side} {qty} {symbol} -> {json.dumps(resp)[:300]}")
         return resp
@@ -119,7 +134,9 @@ class Bot:
         state = json.loads(STATE.read_text()) if STATE.exists() else {}
         rec = state.get(self.kind, {})
         if rec.get("date") != today:
-            rec = {"date": today, "start_equity": equity}
+            # preserve order_n: resetting it would reuse client_order_ids
+            rec = {"date": today, "start_equity": equity,
+                   "order_n": int(rec.get("order_n", 0))}
             state[self.kind] = rec
             STATE.write_text(json.dumps(state))
         return equity < rec["start_equity"] * 0.92
@@ -135,6 +152,9 @@ class Bot:
             sig, price = trend_signal(closes), closes[-1] if closes else 0
             print(f"  {sym}: price={price:.4f} sma10={sma(closes,10):.4f} "
                   f"sma30={sma(closes,30):.4f} signal={sig} held={sym in held}")
+            if self.kind == "stocks" and not getattr(self, "session_open", True):
+                print("  stock session closed; signal only, no order")
+                continue
             pos = held.get(sym)
             if pos:  # -3% stop-loss when entry price is known
                 entry = float(pos.get("avg_cost") or pos.get("avg_entry_price") or
@@ -177,15 +197,24 @@ class Bot:
         print(f"  matched candidates: {len(cands)}")
         for mom, sym, price, q in cands[:5]:
             print(f"  {sym}: price={price:.3f} mom24h={mom:+.3f} {q}")
+        pending = self.open_order_symbols()
         for mom, sym, price, q in cands:
-            if sym in held or len(held) >= 3: break
-            qty = round(equity * 0.02 / price, 2)
-            self.order(sym, "buy", qty)
+            if sym in held or sym in pending or len(held) >= 3: continue
+            # Limit order only: 2026-12-27 market fill was 0.7398 vs
+            # 0.638 signal price (+16% spread/slippage). Cap at signal
+            # +0.02 and never above the 0.65 strategy ceiling; size on
+            # the limit price so max cost stays 2% of equity.
+            limit_price = round(min(0.65, price + 0.02), 4)
+            qty = round(equity * 0.02 / limit_price, 2)
+            self.order(sym, "buy", qty, limit_price=limit_price)
             held[sym] = {"qty": qty}
 
     def run_once(self):
         acct = self.account()
         equity = float(acct.get("equity") or acct.get("cash") or 100000)
+        self.session_open = next(
+            (d.get("in_session", True) for d in acct.get("domains", [])
+             if d.get("domain") == "equities_options"), True)
         print(f"{self.kind}: handle={self.cfg['handle']} cash={acct.get('cash')} "
               f"buying_power={acct.get('buying_power')} equity~{equity}")
         held = {p["symbol"]: p for p in self.positions()}
