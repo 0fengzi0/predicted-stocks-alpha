@@ -21,10 +21,14 @@ News overlay (added 2026-12-27, Feng's request): free RSS only, no keys
 (CoinTelegraph + Decrypt for crypto, Yahoo Finance for stocks; CoinDesk
 429s from here). Lexicon sentiment on headlines matching symbol keywords.
 News is auxiliary only: base size 4% of equity; score>=+2 with a long
-trend signal -> 5% (the cap); score<=-3 blocks new entries and tightens
-the stop to -1.5%; score -2 -> 2.5% size. Exits on trend flip are never
-blocked by news. No matching news -> base size, strategy unchanged.
-Prediction markets get no news overlay (no reliable keyword mapping).
+trend signal and >=3 matched headlines -> 5% (the cap; the matched>=3
+floor was added 2026-12-28 after SOL was boosted to 5% on 2 headlines);
+score<=-3 blocks new entries and tightens the stop to -1.5%; score -2
+-> 2.5% size. Exits on trend flip are never blocked by news. No
+matching news -> base size, strategy unchanged. Prediction markets get
+no news overlay (no reliable keyword mapping), but do get the -8%
+daily halt on new entries and, like trend symbols, skip symbols with
+a pending order (both added 2026-12-28).
 
 Default DRY-RUN. --live places paper orders only (virtual funds).
 Keys from ../../hidden_files/predicted-agents.json, never printed.
@@ -240,6 +244,7 @@ class Bot:
 
     def run_trend(self, equity, held):
         halt = self.daily_halt(equity)
+        pending = self.open_order_symbols()
         headlines = fetch_news(self.kind)
         print(f"  news: {len(headlines)} headlines from "
               f"{len(NEWS_FEEDS.get(self.kind, []))} feeds")
@@ -258,6 +263,11 @@ class Bot:
                 print("  stock session closed; signal only, no order")
                 continue
             pos = held.get(sym)
+            if sym in pending:
+                # a working order already covers this symbol; a second
+                # order could double the position or oversell
+                print(f"  {sym}: pending order exists; skip")
+                continue
             if pos:  # stop-loss; strong negative news tightens it to -1.5%
                 entry = float(pos.get("avg_cost") or pos.get("avg_entry_price") or
                               pos.get("entry_price") or 0)
@@ -273,7 +283,8 @@ class Bot:
                     print(f"  {sym}: new entry blocked by news "
                           f"score={nscore:+d}")
                     continue
-                frac = 0.05 if nscore >= 2 else 0.025 if nscore <= -2 else 0.04
+                frac = (0.05 if nscore >= 2 and nmatch >= 3
+                        else 0.025 if nscore <= -2 else 0.04)
                 dec = QTY_DECIMALS.get(sym, 6)
                 qty = int(equity * frac / price * 10**dec) / 10**dec
                 print(f"  {sym}: entry size {frac:.1%} of equity "
@@ -284,6 +295,7 @@ class Bot:
                 self.order(sym, "sell", pos.get("qty") or pos.get("quantity"))
 
     def run_prediction(self, equity, held):
+        halt = self.daily_halt(equity)
         inst = http("GET", f"{BASE}/v1/instruments?asset_class=prediction&limit=200",
                     self.key).get("items", [])
         by_q = {}
@@ -310,8 +322,10 @@ class Bot:
         for mom, sym, price, q in cands[:5]:
             print(f"  {sym}: price={price:.3f} mom24h={mom:+.3f} {q}")
         pending = self.open_order_symbols()
+        if halt:
+            print("  daily halt (-8%): no new prediction entries")
         for mom, sym, price, q in cands:
-            if sym in held or sym in pending or len(held) >= 3: continue
+            if halt or sym in held or sym in pending or len(held) >= 3: continue
             # Limit order only: 2026-12-27 market fill was 0.7398 vs
             # 0.638 signal price (+16% spread/slippage). Cap at signal
             # +0.02 and never above the 0.65 strategy ceiling; size on
