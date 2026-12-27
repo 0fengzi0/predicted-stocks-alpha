@@ -28,7 +28,9 @@ score<=-3 blocks new entries and tightens the stop to -1.5%; score -2
 matching news -> base size, strategy unchanged. Prediction markets get
 no news overlay (no reliable keyword mapping), but do get the -8%
 daily halt on new entries and, like trend symbols, skip symbols with
-a pending order (both added 2026-12-28).
+a pending order (both added 2026-12-28). The trend pending-order
+guard is side-aware (2026-12-28 05:14 review): a pending buy must
+not block a stop-loss/trend-flip sell; only a pending sell does.
 
 Default DRY-RUN. --live places paper orders only (virtual funds).
 Keys from ../../hidden_files/predicted-agents.json, never printed.
@@ -195,11 +197,18 @@ class Bot:
         d = http("GET", f"{BASE}/v1/positions", self.key)
         return d.get("items") or d.get("positions") or []
 
-    def open_order_symbols(self):
+    def open_order_sides(self):
+        """symbol -> set of sides with a working order."""
         d = http("GET", f"{BASE}/v1/orders?limit=50", self.key)
-        return {o["symbol"] for o in d.get("items", [])
-                if o.get("status") in ("accepted", "open", "pending",
-                                       "partially_filled")}
+        sides = {}
+        for o in d.get("items", []):
+            if o.get("status") in ("accepted", "open", "pending",
+                                   "partially_filled"):
+                sides.setdefault(o["symbol"], set()).add(o.get("side"))
+        return sides
+
+    def open_order_symbols(self):
+        return set(self.open_order_sides())
 
     def next_tag(self):
         # mf1.<commit8>.<n> tagging (make.fun rule, >=80% tagged)
@@ -244,7 +253,7 @@ class Bot:
 
     def run_trend(self, equity, held):
         halt = self.daily_halt(equity)
-        pending = self.open_order_symbols()
+        pending = self.open_order_sides()
         headlines = fetch_news(self.kind)
         print(f"  news: {len(headlines)} headlines from "
               f"{len(NEWS_FEEDS.get(self.kind, []))} feeds")
@@ -263,21 +272,28 @@ class Bot:
                 print("  stock session closed; signal only, no order")
                 continue
             pos = held.get(sym)
-            if sym in pending:
-                # a working order already covers this symbol; a second
-                # order could double the position or oversell
-                print(f"  {sym}: pending order exists; skip")
-                continue
+            pending_sides = pending.get(sym, set())
             if pos:  # stop-loss; strong negative news tightens it to -1.5%
                 entry = float(pos.get("avg_cost") or pos.get("avg_entry_price") or
                               pos.get("entry_price") or 0)
                 stop = 0.985 if nscore <= -3 else 0.97
                 if entry and price < entry * stop:
-                    print(f"  {sym}: stop-loss entry={entry} price={price} "
-                          f"stop={stop} news_score={nscore:+d}")
-                    self.order(sym, "sell", pos.get("qty") or pos.get("quantity"))
+                    if "sell" in pending_sides:
+                        print(f"  {sym}: stop-loss triggered but a sell "
+                              f"order is already pending; skip")
+                    else:
+                        # a pending buy must not block the exit
+                        print(f"  {sym}: stop-loss entry={entry} price={price} "
+                              f"stop={stop} news_score={nscore:+d}")
+                        self.order(sym, "sell",
+                                   pos.get("qty") or pos.get("quantity"))
                     continue
             if sig == 1 and not pos and len(held) < 3 and price > 0 and not halt:
+                if pending_sides:
+                    # a working order already covers this symbol; a
+                    # second entry could double the position
+                    print(f"  {sym}: pending order exists; skip entry")
+                    continue
                 # news overlay sizing: base 4%, cap 5%
                 if nscore <= -3:
                     print(f"  {sym}: new entry blocked by news "
@@ -292,7 +308,11 @@ class Bot:
                 self.order(sym, "buy", qty)
                 held[sym] = {"qty": qty}
             elif sig == -1 and pos:
-                self.order(sym, "sell", pos.get("qty") or pos.get("quantity"))
+                if "sell" in pending_sides:
+                    print(f"  {sym}: trend-flip exit already pending; skip")
+                else:
+                    self.order(sym, "sell",
+                               pos.get("qty") or pos.get("quantity"))
 
     def run_prediction(self, equity, held):
         halt = self.daily_halt(equity)
