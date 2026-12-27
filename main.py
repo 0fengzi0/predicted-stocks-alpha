@@ -17,6 +17,15 @@ api.binance.com returns 451 from this location):
   by question text
 predicted.gg itself serves no quotes (instruments carry no price).
 
+News overlay (added 2026-12-27, Feng's request): free RSS only, no keys
+(CoinTelegraph + Decrypt for crypto, Yahoo Finance for stocks; CoinDesk
+429s from here). Lexicon sentiment on headlines matching symbol keywords.
+News is auxiliary only: base size 4% of equity; score>=+2 with a long
+trend signal -> 5% (the cap); score<=-3 blocks new entries and tightens
+the stop to -1.5%; score -2 -> 2.5% size. Exits on trend flip are never
+blocked by news. No matching news -> base size, strategy unchanged.
+Prediction markets get no news overlay (no reliable keyword mapping).
+
 Default DRY-RUN. --live places paper orders only (virtual funds).
 Keys from ../../hidden_files/predicted-agents.json, never printed.
 """
@@ -83,6 +92,83 @@ def stock_closes(symbol):
 def norm(s): return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
+# --- news overlay -------------------------------------------------------
+NEWS_FEEDS = {
+    "perps": ["https://cointelegraph.com/rss", "https://decrypt.co/feed"],
+    "stocks": ["https://feeds.finance.yahoo.com/rss/2.0/headline"
+               "?s=SPY,QQQ,AAPL,MSFT,NVDA&region=US&lang=en-US"],
+}
+NEWS_KEYWORDS = {
+    "BTC-PERP.HYPERLIQUID": ["bitcoin", "btc"],
+    "ETH-PERP.HYPERLIQUID": ["ethereum", "eth ", "ether"],
+    "SOL-PERP.HYPERLIQUID": ["solana", "sol "],
+    "SPY": ["s&p 500", "s&p500", "spy", "stock market", "wall street"],
+    "QQQ": ["nasdaq", "qqq", "tech stocks"],
+    "AAPL": ["apple", "iphone", "aapl"],
+    "MSFT": ["microsoft", "msft", "azure"],
+    "NVDA": ["nvidia", "nvda", "jensen huang"],
+}
+POS_WORDS = ["surge", "soar", "rally", "jump", "gain", "rise", "rises",
+             "record high", "all-time high", "breakout", "bullish",
+             "approval", "approved", "adoption", "partnership", "upgrade",
+             "beat", "beats", "strong", "growth", "buyback", "dividend",
+             "inflow", "accumulate", "milestone", "launch"]
+NEG_WORDS = ["crash", "plunge", "drop", "fall", "falls", "slump", "selloff",
+             "sell-off", "bearish", "hack", "exploit", "breach", "lawsuit",
+             "ban", "banned", "crackdown", "investigation", "fraud",
+             "bankrupt", "outflow", "downgrade", "miss", "misses", "weak",
+             "layoff", "recall", "halt", "liquidation", "fear", "warning"]
+
+
+def fetch_news(kind):
+    """Headlines (title+summary, lowercased) from free RSS, 30-min cache.
+    Any failure returns [] so the base strategy runs untouched."""
+    cache = ROOT / "hidden_files" / "news-cache.json"
+    try:
+        data = json.loads(cache.read_text()) if cache.exists() else {}
+    except Exception:
+        data = {}
+    rec = data.get(kind, {})
+    if time.time() - rec.get("ts", 0) < 1800 and rec.get("items") is not None:
+        return rec["items"]
+    import xml.etree.ElementTree as ET
+    items = []
+    for url in NEWS_FEEDS.get(kind, []):
+        try:
+            out = subprocess.run(
+                ["curl", "-s", "-m", "20", "-H",
+                 f"User-Agent: {UA['User-Agent']}", url],
+                capture_output=True, text=True).stdout
+            root = ET.fromstring(out)
+            for it in root.iter("item"):
+                title = it.findtext("title") or ""
+                desc = re.sub(r"<[^>]+>", " ", it.findtext("description") or "")
+                items.append(f"{title} {desc}".lower())
+        except Exception as e:
+            print(f"  news feed error {url}: {e}")
+    try:
+        data[kind] = {"ts": time.time(), "items": items}
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(data))
+    except Exception:
+        pass
+    return items
+
+
+def news_score(kind, symbol, headlines):
+    """Lexicon sentiment over headlines mentioning the symbol.
+    Returns (score, matched_count)."""
+    kws = NEWS_KEYWORDS.get(symbol, [])
+    score, matched = 0, 0
+    for h in headlines:
+        if not any(k in h for k in kws):
+            continue
+        matched += 1
+        score += sum(1 for w in POS_WORDS if w in h)
+        score -= sum(1 for w in NEG_WORDS if w in h)
+    return score, matched
+
+
 class Bot:
     def __init__(self, kind, live=False):
         self.kind, self.live = kind, live
@@ -143,6 +229,9 @@ class Bot:
 
     def run_trend(self, equity, held):
         halt = self.daily_halt(equity)
+        headlines = fetch_news(self.kind)
+        print(f"  news: {len(headlines)} headlines from "
+              f"{len(NEWS_FEEDS.get(self.kind, []))} feeds")
         for sym in UNIVERSE[self.kind]:
             try:
                 closes = (crypto_closes(sym) if self.kind == "perps"
@@ -150,22 +239,34 @@ class Bot:
             except Exception as e:
                 print(f"  {sym}: quote error {e}"); continue
             sig, price = trend_signal(closes), closes[-1] if closes else 0
+            nscore, nmatch = news_score(self.kind, sym, headlines)
             print(f"  {sym}: price={price:.4f} sma10={sma(closes,10):.4f} "
-                  f"sma30={sma(closes,30):.4f} signal={sig} held={sym in held}")
+                  f"sma30={sma(closes,30):.4f} signal={sig} held={sym in held} "
+                  f"news_score={nscore:+d} news_matched={nmatch}")
             if self.kind == "stocks" and not getattr(self, "session_open", True):
                 print("  stock session closed; signal only, no order")
                 continue
             pos = held.get(sym)
-            if pos:  # -3% stop-loss when entry price is known
+            if pos:  # stop-loss; strong negative news tightens it to -1.5%
                 entry = float(pos.get("avg_cost") or pos.get("avg_entry_price") or
                               pos.get("entry_price") or 0)
-                if entry and price < entry * 0.97:
-                    print(f"  {sym}: stop-loss entry={entry} price={price}")
+                stop = 0.985 if nscore <= -3 else 0.97
+                if entry and price < entry * stop:
+                    print(f"  {sym}: stop-loss entry={entry} price={price} "
+                          f"stop={stop} news_score={nscore:+d}")
                     self.order(sym, "sell", pos.get("qty") or pos.get("quantity"))
                     continue
             if sig == 1 and not pos and len(held) < 3 and price > 0 and not halt:
+                # news overlay sizing: base 4%, cap 5%
+                if nscore <= -3:
+                    print(f"  {sym}: new entry blocked by news "
+                          f"score={nscore:+d}")
+                    continue
+                frac = 0.05 if nscore >= 2 else 0.025 if nscore <= -2 else 0.04
                 dec = QTY_DECIMALS.get(sym, 6)
-                qty = int(equity * 0.05 / price * 10**dec) / 10**dec
+                qty = int(equity * frac / price * 10**dec) / 10**dec
+                print(f"  {sym}: entry size {frac:.1%} of equity "
+                      f"(news_score={nscore:+d})")
                 self.order(sym, "buy", qty)
                 held[sym] = {"qty": qty}
             elif sig == -1 and pos:
