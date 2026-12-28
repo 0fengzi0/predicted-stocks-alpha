@@ -39,7 +39,12 @@ News is auxiliary only: base size 4% of equity; score>=+2 with a long
 trend signal and >=3 matched headlines -> 5% (the cap; the matched>=3
 floor was added 2026-12-28 after SOL was boosted to 5% on 2 headlines);
 score<=-3 blocks new entries and tightens the stop to -1.5%; score -2
--> 2.5% size. Exits on trend flip are never blocked by news. No
+-> 2.5% size. Entry block/shrink also require >=3 matched headlines
+(added 2026-12-29: the boost side got that floor on 2026-12-28, but
+a single headline could still block/halve an entry -- QQQ scored
+-2 on 1 matched headline; one headline's lexicon hit is noise either
+way). The stop tightening stays single-headline: it only reduces
+risk on an open position. Exits on trend flip are never blocked. No
 matching news -> base size, strategy unchanged. Prediction markets get
 no news overlay (no reliable keyword mapping), but do get the -8%
 daily halt on new entries and, like trend symbols, skip symbols with
@@ -321,13 +326,16 @@ class Bot:
                     # second entry could double the position
                     print(f"  {sym}: pending order exists; skip entry")
                     continue
-                # news overlay sizing: base 4%, cap 5%
-                if nscore <= -3:
+                # news overlay sizing: base 4%, cap 5%; both the boost
+                # and the block/shrink need >=3 matched headlines so
+                # one headline cannot move size either way
+                if nscore <= -3 and nmatch >= 3:
                     print(f"  {sym}: new entry blocked by news "
-                          f"score={nscore:+d}")
+                          f"score={nscore:+d} matched={nmatch}")
                     continue
                 frac = (0.05 if nscore >= 2 and nmatch >= 3
-                        else 0.025 if nscore <= -2 else 0.04)
+                        else 0.025 if nscore <= -2 and nmatch >= 3
+                        else 0.04)
                 dec = QTY_DECIMALS.get(sym, 6)
                 qty = int(equity * frac / price * 10**dec) / 10**dec
                 print(f"  {sym}: entry size {frac:.1%} of equity "
