@@ -5,7 +5,8 @@ Strategy (unchanged): SMA10/30 trend following; max 5% equity per
 position, max 3 positions, -3% stop-loss, -8% daily halt on new entries.
 Prediction markets: only 0.35-0.65 price with positive 24h momentum,
 2% size, limit orders capped at signal+0.02 (<=0.65) after a +16%
-market-order slippage fill on 2026-12-27. Stocks: no orders while
+market-order slippage fill on 2026-12-27, floored to the venue's
+0.01 price step (price_increment refusals, 2026-12-28). Stocks: no orders while
 the session is closed (avoids refused orders). Dry-run consumes no
 order tag numbers.
 
@@ -35,7 +36,7 @@ not block a stop-loss/trend-flip sell; only a pending sell does.
 Default DRY-RUN. --live places paper orders only (virtual funds).
 Keys from ../../hidden_files/predicted-agents.json, never printed.
 """
-import argparse, datetime, json, os, pathlib, re, shutil, subprocess, time, uuid
+import argparse, datetime, json, math, os, pathlib, re, shutil, subprocess, time, uuid
 
 BASE = "https://predicted.gg"
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -350,7 +351,18 @@ class Bot:
             # 0.638 signal price (+16% spread/slippage). Cap at signal
             # +0.02 and never above the 0.65 strategy ceiling; size on
             # the limit price so max cost stays 2% of equity.
-            limit_price = round(min(0.65, price + 0.02), 4)
+            # predicted.gg prices prediction markets in 0.01 steps
+            # (order_refused/price_increment, 2026-12-28): floor the
+            # cap to the step -- a buy must never round up past it.
+            # The 1e-9 keeps an exact step (e.g. 0.41) from flooring
+            # down on float representation. Skip if flooring drops
+            # the limit below the 0.35 strategy floor.
+            cap = round(min(0.65, price + 0.02), 4)
+            limit_price = math.floor(cap * 100 + 1e-9) / 100
+            if limit_price < 0.35 or limit_price > 0.65:
+                print(f"  {sym}: limit {limit_price:.2f} outside "
+                      f"0.35-0.65 after 0.01 flooring; skip entry")
+                continue
             qty = round(equity * 0.02 / limit_price, 2)
             self.order(sym, "buy", qty, limit_price=limit_price)
             held[sym] = {"qty": qty}
