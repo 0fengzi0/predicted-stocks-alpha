@@ -12,9 +12,13 @@ third would pile expiry concentration before the 2027-01-03 contest
 end), limit
 orders capped at signal+0.02 (<=0.65) after a +16%
 market-order slippage fill on 2026-12-27, floored to the venue's
-0.01 price step (price_increment refusals, 2026-12-28). Stocks: no orders while
-the session is closed (avoids refused orders). Dry-run consumes no
-order tag numbers.
+0.01 price step (price_increment refusals, 2026-12-28). Stocks: no
+orders outside the US regular session -- the account domain's
+in_session flag turns True in extended hours (premarket from 04:00
+ET) but market orders there are refused extended_hours_limit_only
+(QQQ, 2026-12-28 17:09 CST, burning an order tag number), so the
+flag is ANDed with a weekday 09:30-16:00 America/New_York window.
+Dry-run consumes no order tag numbers.
 
 Market data (verified reachable 2026-12-27; Hyperliquid/Stooq timed out,
 api.binance.com returns 451 from this location):
@@ -85,6 +89,18 @@ def sma(xs, n): return sum(xs[-n:]) / min(n, len(xs))
 def trend_signal(closes):
     if len(closes) < 30: return 0
     return 1 if sma(closes, 10) > sma(closes, 30) else -1
+
+
+def us_regular_session(now=None):
+    """Weekday 09:30-16:00 America/New_York. The venue's in_session
+    flag also covers extended hours, where market orders are refused,
+    so stocks require both (see module docstring). Holidays still
+    rely on in_session being False."""
+    from zoneinfo import ZoneInfo
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    et = now.astimezone(ZoneInfo("America/New_York"))
+    return (et.weekday() < 5
+            and datetime.time(9, 30) <= et.time() < datetime.time(16, 0))
 
 
 def crypto_closes(symbol):
@@ -384,7 +400,8 @@ class Bot:
         equity = float(acct.get("equity") or acct.get("cash") or 100000)
         self.session_open = next(
             (d.get("in_session", True) for d in acct.get("domains", [])
-             if d.get("domain") == "equities_options"), True)
+             if d.get("domain") == "equities_options"), True) \
+            and us_regular_session()
         print(f"{self.kind}: handle={self.cfg['handle']} cash={acct.get('cash')} "
               f"buying_power={acct.get('buying_power')} equity~{equity}")
         held = {p["symbol"]: p for p in self.positions()}
