@@ -3,9 +3,13 @@
 
 Strategy (unchanged): SMA10/30 trend following; max 5% equity per
 position, max 3 positions, -3% stop-loss, -8% daily halt on new entries.
-Prediction markets: only 0.35-0.65 price with 24h momentum >= +0.03
-(added 2026-12-28: a +0.010 candidate would have paid a limit 0.015
-above signal -- momentum smaller than the concession), 2% size, max 2
+Prediction markets: only 0.35-0.65 price with 24h momentum
++0.03..+0.10 (floor added 2026-12-28: a +0.010 candidate would have
+paid a limit 0.015 above signal -- momentum smaller than the
+concession; ceiling added 2026-12-28 21:14 review: both filled
+entries chased +0.128/+0.165 one-day spikes and collapsed to
+0.227/0.018 marks -- a >10pp one-day binary repricing is a spike
+already priced in, not a trend to chase), 2% size, max 2
 concurrent positions (tightened from 3 on 2026-12-28: both open
 binaries resolve 12-31 and were underwater, cost 4.4% of equity; a
 third would pile expiry concentration before the 2027-01-03 contest
@@ -358,10 +362,12 @@ class Bot:
             except Exception:
                 continue
             mom = float(m.get("oneDayPriceChange") or 0)
-            # momentum floor +0.03: below that the 24h move is
-            # smaller than the up-to-+0.02 limit concession over
-            # signal price, i.e. noise, not a trend worth paying up for
-            if 0.35 <= price <= 0.65 and mom >= 0.03:
+            # momentum band +0.03..+0.10: below the floor the 24h
+            # move is smaller than the up-to-+0.02 limit concession
+            # over signal price, i.e. noise; above the ceiling it is
+            # a one-day spike already repriced (both filled entries
+            # chased +0.128/+0.165 and collapsed, 2026-12-28 review)
+            if 0.35 <= price <= 0.65 and 0.03 <= mom <= 0.10:
                 cands.append((mom, sym, price, m.get("question", "")[:60]))
         cands.sort(reverse=True)
         print(f"  matched candidates: {len(cands)}")
