@@ -3,8 +3,10 @@
 
 Strategy (unchanged): SMA10/30 trend following; max 5% equity per
 position, max 3 positions, -3% stop-loss, -8% daily halt on new entries.
-Prediction markets: only 0.35-0.65 price with positive 24h momentum,
-2% size, limit orders capped at signal+0.02 (<=0.65) after a +16%
+Prediction markets: only 0.35-0.65 price with 24h momentum >= +0.03
+(added 2026-12-28: a +0.010 candidate would have paid a limit 0.015
+above signal -- momentum smaller than the concession), 2% size, limit
+orders capped at signal+0.02 (<=0.65) after a +16%
 market-order slippage fill on 2026-12-27, floored to the venue's
 0.01 price step (price_increment refusals, 2026-12-28). Stocks: no orders while
 the session is closed (avoids refused orders). Dry-run consumes no
@@ -336,7 +338,10 @@ class Bot:
             except Exception:
                 continue
             mom = float(m.get("oneDayPriceChange") or 0)
-            if 0.35 <= price <= 0.65 and mom > 0:
+            # momentum floor +0.03: below that the 24h move is
+            # smaller than the up-to-+0.02 limit concession over
+            # signal price, i.e. noise, not a trend worth paying up for
+            if 0.35 <= price <= 0.65 and mom >= 0.03:
                 cands.append((mom, sym, price, m.get("question", "")[:60]))
         cands.sort(reverse=True)
         print(f"  matched candidates: {len(cands)}")
