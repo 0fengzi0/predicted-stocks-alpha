@@ -5,7 +5,11 @@ Strategy (unchanged): SMA10/30 trend following; max 5% equity per
 position, max 3 positions, -3% stop-loss, -8% daily halt on new entries.
 Prediction markets: only 0.35-0.65 price with 24h momentum >= +0.03
 (added 2026-12-28: a +0.010 candidate would have paid a limit 0.015
-above signal -- momentum smaller than the concession), 2% size, limit
+above signal -- momentum smaller than the concession), 2% size, max 2
+concurrent positions (tightened from 3 on 2026-12-28: both open
+binaries resolve 12-31 and were underwater, cost 4.4% of equity; a
+third would pile expiry concentration before the 2027-01-03 contest
+end), limit
 orders capped at signal+0.02 (<=0.65) after a +16%
 market-order slippage fill on 2026-12-27, floored to the venue's
 0.01 price step (price_increment refusals, 2026-12-28). Stocks: no orders while
@@ -351,7 +355,10 @@ class Bot:
         if halt:
             print("  daily halt (-8%): no new prediction entries")
         for mom, sym, price, q in cands:
-            if halt or sym in held or sym in pending or len(held) >= 3: continue
+            # max 2 concurrent prediction positions (2026-12-28):
+            # binaries cluster on the same expiry, so 3 x 2% is
+            # concentrated expiry risk, not diversification
+            if halt or sym in held or sym in pending or len(held) >= 2: continue
             # Limit order only: 2026-12-27 market fill was 0.7398 vs
             # 0.638 signal price (+16% spread/slippage). Cap at signal
             # +0.02 and never above the 0.65 strategy ceiling; size on
