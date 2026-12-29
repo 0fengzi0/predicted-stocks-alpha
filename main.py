@@ -22,7 +22,14 @@ in_session flag turns True in extended hours (premarket from 04:00
 ET) but market orders there are refused extended_hours_limit_only
 (QQQ, 2026-12-28 17:09 CST, burning an order tag number), so the
 flag is ANDed with a weekday 09:30-16:00 America/New_York window.
-Dry-run consumes no order tag numbers.
+Dry-run consumes no order tag numbers. Perps entries additionally
+require SMA10 >= SMA30 * 1.001 (added 2026-12-30): the three
+2026-12-29 hourly entries crossed with only 0.01-0.09% SMA
+separation -- less than the ~0.09% round-trip fees -- and BTC/ETH
+were flipped back out the same day at a loss; a sub-0.10% hourly
+crossover is noise, not a trend. Exits still trigger on the plain
+flip (risk-reducing, never delayed); stocks use daily bars, where
+the same separation is not hourly noise, so they are unchanged.
 
 Market data (verified reachable 2026-12-27; Hyperliquid/Stooq timed out,
 api.binance.com returns 451 from this location):
@@ -347,6 +354,14 @@ class Bot:
                                    pos.get("qty") or pos.get("quantity"))
                     continue
             if sig == 1 and not pos and len(held) < 3 and price > 0 and not halt:
+                if self.kind == "perps" and sma(closes, 10) < sma(closes, 30) * 1.001:
+                    # hourly crossover with <0.10% SMA separation is
+                    # noise below round-trip fees (see docstring);
+                    # exits are unaffected
+                    print(f"  {sym}: SMA gap "
+                          f"{(sma(closes,10)/sma(closes,30)-1)*100:.3f}% "
+                          f"< 0.10%; skip entry")
+                    continue
                 if pending_sides:
                     # a working order already covers this symbol; a
                     # second entry could double the position
