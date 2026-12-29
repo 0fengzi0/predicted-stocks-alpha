@@ -27,7 +27,10 @@ Dry-run consumes no order tag numbers.
 Market data (verified reachable 2026-12-27; Hyperliquid/Stooq timed out,
 api.binance.com returns 451 from this location):
 - crypto perps: Binance public data mirror data-api.binance.vision klines
-- stocks: Yahoo Finance query2 chart API (query1 rate-limits)
+- stocks: Yahoo Finance query2 chart API (query1 rate-limits); the
+  daily series can lag meta.regularMarketPrice by a session (seen
+  2026-12-29: last bar 12-24, meta the 12-28 close), so stock_closes
+  splices the meta price in when dated on/after the last bar
 - prediction: Polymarket gamma API, matched to predicted.gg instruments
   by question text
 predicted.gg itself serves no quotes (instruments carry no price).
@@ -135,7 +138,30 @@ def stock_closes(symbol):
            f"?interval=1d&range=6mo")
     res = http("GET", url)["chart"]["result"][0]
     closes = res["indicators"]["quote"][0]["close"]
-    return [float(c) for c in closes if c is not None][-60:]
+    stamps = res.get("timestamp") or []
+    pairs = [(t, float(c)) for t, c in zip(stamps, closes) if c is not None]
+    if not pairs:
+        raise RuntimeError(f"no daily bars for {symbol}")
+    # Yahoo's daily series can lag its own meta block: on 2026-12-29
+    # 09:09 CST the last bar was still 2026-12-24 while meta carried
+    # the 2026-12-28 close (QQQ 678.67 vs stale bar 680.84), so the
+    # stop-loss/sizing price and SMA were a session stale. Splice the
+    # meta regular-market price in when it is dated on/after the last
+    # bar (append if a newer session, replace if the same session --
+    # intraday it is the fresher print). An older meta (weekend/
+    # holiday) leaves the series untouched.
+    from zoneinfo import ZoneInfo
+    meta = res.get("meta") or {}
+    mprice, mtime = meta.get("regularMarketPrice"), meta.get("regularMarketTime")
+    if mprice and mtime:
+        et = ZoneInfo("America/New_York")
+        mdate = datetime.datetime.fromtimestamp(mtime, et).date()
+        bdate = datetime.datetime.fromtimestamp(pairs[-1][0], et).date()
+        if mdate > bdate:
+            pairs.append((mtime, float(mprice)))
+        elif mdate == bdate:
+            pairs[-1] = (pairs[-1][0], float(mprice))
+    return [c for _, c in pairs][-60:]
 
 
 def norm(s): return re.sub(r"[^a-z0-9]", "", s.lower())
