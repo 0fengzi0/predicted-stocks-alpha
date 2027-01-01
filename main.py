@@ -14,8 +14,13 @@ concurrent positions (tightened from 3 on 2026-12-28: both open
 binaries resolve 12-31 and were underwater, cost 4.4% of equity; a
 third would pile expiry concentration before the 2027-01-03 contest
 end), limit
-orders capped at signal+0.02 (<=0.65) after a +16%
-market-order slippage fill on 2026-12-27, floored to the venue's
+orders capped at signal+0.01 (<=0.65; the cap was signal+0.02 after
+a +16% market-order slippage fill on 2026-12-27, tightened
+2027-01-01: the Israel-Iran ceasefire entry filled exactly at the
++0.02 cap, 0.56 vs 0.54 signal, and marked 0.494 within hours --
+paying 3.7% over signal for a binary that cannot resolve before
+the contest ends is concession without compensation; all three
+prediction fills to date are losing), floored to the venue's
 0.01 price step (price_increment refusals, 2026-12-28). Stocks: no
 orders outside the US regular session -- the account domain's
 in_session flag turns True in extended hours (premarket from 04:00
@@ -412,7 +417,7 @@ class Bot:
                 continue
             mom = float(m.get("oneDayPriceChange") or 0)
             # momentum band +0.03..+0.10: below the floor the 24h
-            # move is smaller than the up-to-+0.02 limit concession
+            # move is smaller than the up-to-+0.01 limit concession
             # over signal price, i.e. noise; above the ceiling it is
             # a one-day spike already repriced (both filled entries
             # chased +0.128/+0.165 and collapsed, 2026-12-28 review)
@@ -432,15 +437,16 @@ class Bot:
             if halt or sym in held or sym in pending or len(held) >= 2: continue
             # Limit order only: 2026-12-27 market fill was 0.7398 vs
             # 0.638 signal price (+16% spread/slippage). Cap at signal
-            # +0.02 and never above the 0.65 strategy ceiling; size on
-            # the limit price so max cost stays 2% of equity.
+            # +0.01 (tightened from +0.02 on 2027-01-01, see module
+            # docstring) and never above the 0.65 strategy ceiling;
+            # size on the limit price so max cost stays 2% of equity.
             # predicted.gg prices prediction markets in 0.01 steps
             # (order_refused/price_increment, 2026-12-28): floor the
             # cap to the step -- a buy must never round up past it.
             # The 1e-9 keeps an exact step (e.g. 0.41) from flooring
             # down on float representation. Skip if flooring drops
             # the limit below the 0.35 strategy floor.
-            cap = round(min(0.65, price + 0.02), 4)
+            cap = round(min(0.65, price + 0.01), 4)
             limit_price = math.floor(cap * 100 + 1e-9) / 100
             if limit_price < 0.35 or limit_price > 0.65:
                 print(f"  {sym}: limit {limit_price:.2f} outside "
