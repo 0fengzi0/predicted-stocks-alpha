@@ -9,11 +9,18 @@ paid a limit 0.015 above signal -- momentum smaller than the
 concession; ceiling added 2026-12-28 21:14 review: both filled
 entries chased +0.128/+0.165 one-day spikes and collapsed to
 0.227/0.018 marks -- a >10pp one-day binary repricing is a spike
-already priced in, not a trend to chase), 2% size, max 2
-concurrent positions (tightened from 3 on 2026-12-28: both open
-binaries resolve 12-31 and were underwater, cost 4.4% of equity; a
-third would pile expiry concentration before the 2027-01-03 contest
-end), limit
+already priced in, not a trend to chase), 2% size, max 1
+concurrent position (tightened 3 -> 2 on 2026-12-28 for expiry
+concentration, then 2 -> 1 on 2027-01-02: all three prediction
+fills to date are losing -- Hasina settled -100%, Taiz marked
+0.005 vs 0.7398 cost, Israel-Iran ceasefire marked 0.344 vs 0.56
+cost within ~14h -- the sleeve is -5.0% with no stop-loss or exit
+rule, and any new candidate (e.g. B200 January rental) cannot
+resolve before the 2027-01-03 contest end, so a fresh 2% binary
+would be mark-to-market variance with no resolution payoff; the
+cap of 1 means no new entry while the ceasefire position is held,
+even after the near-worthless Taiz position settles and frees a
+slot), limit
 orders capped at signal+0.01 (<=0.65; the cap was signal+0.02 after
 a +16% market-order slippage fill on 2026-12-27, tightened
 2027-01-01: the Israel-Iran ceasefire entry filled exactly at the
@@ -431,10 +438,12 @@ class Bot:
         if halt:
             print("  daily halt (-8%): no new prediction entries")
         for mom, sym, price, q in cands:
-            # max 2 concurrent prediction positions (2026-12-28):
-            # binaries cluster on the same expiry, so 3 x 2% is
-            # concentrated expiry risk, not diversification
-            if halt or sym in held or sym in pending or len(held) >= 2: continue
+            # max 1 concurrent prediction position (2027-01-02,
+            # see module docstring): 0/3 fills profitable, sleeve
+            # -5.0%, no exit rule, and no candidate can resolve
+            # before the 2027-01-03 contest end -- pause new
+            # binary entries while a position is held
+            if halt or sym in held or sym in pending or len(held) >= 1: continue
             # Limit order only: 2026-12-27 market fill was 0.7398 vs
             # 0.638 signal price (+16% spread/slippage). Cap at signal
             # +0.01 (tightened from +0.02 on 2027-01-01, see module
