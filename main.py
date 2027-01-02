@@ -9,18 +9,21 @@ paid a limit 0.015 above signal -- momentum smaller than the
 concession; ceiling added 2026-12-28 21:14 review: both filled
 entries chased +0.128/+0.165 one-day spikes and collapsed to
 0.227/0.018 marks -- a >10pp one-day binary repricing is a spike
-already priced in, not a trend to chase), 2% size, max 1
-concurrent position (tightened 3 -> 2 on 2026-12-28 for expiry
-concentration, then 2 -> 1 on 2027-01-02: all three prediction
-fills to date are losing -- Hasina settled -100%, Taiz marked
-0.005 vs 0.7398 cost, Israel-Iran ceasefire marked 0.344 vs 0.56
-cost within ~14h -- the sleeve is -5.0% with no stop-loss or exit
-rule, and any new candidate (e.g. B200 January rental) cannot
-resolve before the 2027-01-03 contest end, so a fresh 2% binary
-would be mark-to-market variance with no resolution payoff; the
-cap of 1 means no new entry while the ceasefire position is held,
-even after the near-worthless Taiz position settles and frees a
-slot), limit
+already priced in, not a trend to chase), 2% size, max 0
+concurrent positions, i.e. new entries paused (tightened 3 -> 2
+on 2026-12-28 for expiry concentration, 2 -> 1 on 2027-01-02,
+then 1 -> 0 on 2027-01-02 09:14 review: all three prediction
+fills lost -- Hasina settled -100%, the Israel-Iran ceasefire
+position left the positions list with no cash credit, i.e.
+settled at 0 against 0.56 cost, and Taiz marks 0.006 vs 0.7398
+cost -- the sleeve is -6.2% with no stop-loss or exit rule, and
+no candidate (e.g. JD Vance 2028 nomination) can resolve before
+the 2027-01-03 contest end, so a fresh 2% binary would be pure
+mark-to-market variance with no resolution payoff. A cap of 1
+only blocked entries while a position was held; with the
+ceasefire gone, Taiz settling before the contest end would free
+the slot and let the bot chase one more binary in the final
+day, so the cap is 0 for the remainder), limit
 orders capped at signal+0.01 (<=0.65; the cap was signal+0.02 after
 a +16% market-order slippage fill on 2026-12-27, tightened
 2027-01-01: the Israel-Iran ceasefire entry filled exactly at the
@@ -438,12 +441,13 @@ class Bot:
         if halt:
             print("  daily halt (-8%): no new prediction entries")
         for mom, sym, price, q in cands:
-            # max 1 concurrent prediction position (2027-01-02,
-            # see module docstring): 0/3 fills profitable, sleeve
-            # -5.0%, no exit rule, and no candidate can resolve
-            # before the 2027-01-03 contest end -- pause new
-            # binary entries while a position is held
-            if halt or sym in held or sym in pending or len(held) >= 1: continue
+            # max 0 concurrent prediction positions (2027-01-02
+            # 09:14, see module docstring): 0/3 fills profitable,
+            # sleeve -6.2%, no exit rule, and no candidate can
+            # resolve before the 2027-01-03 contest end -- new
+            # binary entries paused outright, since a cap of 1
+            # stops blocking once the last held position settles
+            if halt or sym in held or sym in pending or len(held) >= 0: continue
             # Limit order only: 2026-12-27 market fill was 0.7398 vs
             # 0.638 signal price (+16% spread/slippage). Cap at signal
             # +0.01 (tightened from +0.02 on 2027-01-01, see module
